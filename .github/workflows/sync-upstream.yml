@@ -1,0 +1,54 @@
+name: 每日自动同步上游仓库 (Auto Sync Upstream)
+
+on:
+  schedule:
+    - cron: "23 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: upstream-auto-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 通过 GitHub 官方 Merge Upstream 接口或 Git 自动同步上游最新主分支
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          PARENT_REPO=$(gh api "repos/$REPO" --jq '.parent.full_name // empty')
+          PARENT_BRANCH=$(gh api "repos/$REPO" --jq '.parent.default_branch // empty')
+          if [ -z "$PARENT_REPO" ]; then
+            echo "当前仓库不是 Fork 仓库，跳过同步。"
+            exit 0
+          fi
+          echo "正在从上游 $PARENT_REPO ($PARENT_BRANCH) 同步至 $REPO ($BRANCH)..."
+          if gh api "repos/$REPO/merge-upstream" -f "branch=$BRANCH" >/dev/null 2>&1; then
+            echo "已通过 GitHub merge-upstream 成功同步上游最新提交。"
+            exit 0
+          fi
+          git clone --depth 50 "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git" work
+          cd work
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add upstream "https://github.com/${PARENT_REPO}.git"
+          git fetch upstream "$PARENT_BRANCH" --no-tags
+          if git merge-base --is-ancestor "upstream/$PARENT_BRANCH" HEAD; then
+            echo "当前分支已包含上游最新提交，无需合并。"
+            exit 0
+          fi
+          if git merge --no-edit -m "chore(sync): auto-merge upstream ${PARENT_REPO}@${PARENT_BRANCH}" "upstream/$PARENT_BRANCH"; then
+            git push origin "HEAD:${BRANCH}"
+            echo "Git 自动合并并推送成功。"
+          else
+            git merge --abort || true
+            echo "::warning::与上游 ${PARENT_REPO} 存在合并冲突，已保留本地自定义修改。"
+          fi
