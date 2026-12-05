@@ -696,9 +696,15 @@ impl Network {
                 )
                 .await?;
             let mut meta = json!({"status":resp.status.as_u16(),"ok":resp.status.is_success(),"url":resp.url.as_str(),"headers":{},"setCookies":[],"fromCache":false});
-            for (k, v) in &resp.headers {
-                if let Ok(s) = v.to_str() {
-                    meta["headers"][k.as_str()] = json!(s);
+            for k in resp.headers.keys() {
+                let values = resp
+                    .headers
+                    .get_all(k)
+                    .iter()
+                    .filter_map(|v| v.to_str().ok())
+                    .collect::<Vec<_>>();
+                if !values.is_empty() {
+                    meta["headers"][k.as_str()] = json!(values.join(", "));
                 }
             }
             meta["setCookies"] = json!(resp

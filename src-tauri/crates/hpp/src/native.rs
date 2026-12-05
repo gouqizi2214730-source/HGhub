@@ -97,8 +97,10 @@ impl Native {
                     s.as_bytes()
                         .chunks(2)
                         .map(|c| {
+                            // `from_str_radix` alone would accept a sign, e.g. "+f".
                             std::str::from_utf8(c)
                                 .ok()
+                                .filter(|s| s.bytes().all(|b| b.is_ascii_hexdigit()))
                                 .and_then(|s| u8::from_str_radix(s, 16).ok())
                                 .ok_or_else(|| PluginError::invalid("十六进制格式无效"))
                         })
