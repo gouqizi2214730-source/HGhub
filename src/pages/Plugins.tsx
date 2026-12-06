@@ -63,7 +63,12 @@ function PluginManagement({ plugins, reload, focusId = "", onBack }: { plugins: 
     const current={id,kind,pointerId:e.pointerId,startY:e.clientY,y:e.clientY,timer:0,active:false,targetId:id,after:false};
     drag.current=current;
     e.currentTarget.setPointerCapture(e.pointerId);
-    current.timer=window.setTimeout(()=>{current.active=true;setDragging({id,offsetY:0});},280);
+    const activate = () => {
+      current.active = true;
+      setDragging({id,offsetY:0});
+    };
+    if (e.pointerType === "mouse") activate();
+    else current.timer = window.setTimeout(activate, 280);
   };
   const moveDrag = (e: ReactPointerEvent<HTMLButtonElement>) => {
     const current=drag.current;
@@ -84,7 +89,9 @@ function PluginManagement({ plugins, reload, focusId = "", onBack }: { plugins: 
   };
   const endDrag = (e: ReactPointerEvent<HTMLButtonElement>) => {
     const current=drag.current;
-    if(current&&current.pointerId===e.pointerId&&current.active)commitOrder(current.kind,current.id,current.targetId,current.after);
+    if (current && current.pointerId === e.pointerId && current.active && current.targetId !== current.id) {
+      commitOrder(current.kind,current.id,current.targetId,current.after);
+    }
     clearDrag();
   };
   const keyMove = (id: string, kind: "source" | "resolver", direction: -1 | 1) => {
