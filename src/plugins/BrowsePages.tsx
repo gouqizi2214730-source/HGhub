@@ -1,5 +1,5 @@
 import { isMobile } from "../environment";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useHost } from "./HostContext";
 import { pluginError, type InstalledPlugin } from "./client";
 import { usePluginRequests } from "./usePluginRequests";
@@ -9,6 +9,7 @@ import type { OpenSection } from "./SectionPage";
 import { mergeSearch, type SearchHit } from "./searchModel";
 import { PageLoadMore, usePagedPlugin } from "./usePagedPlugin";
 import SearchPosters from "./SearchPosters";
+import { SourceTagAssignmentDialog } from "./SourceTagEditor";
 import { CAT_ICONS, IGrid, IChevR, IBack, ISearch, IClose, ISettings, IFireF } from "../icons";
 
 // Cache fulfilled metadata only. A view owns its in-flight request and may cancel it.
@@ -44,12 +45,32 @@ export function FilterControls({filters,values,change}:{filters:Filter[];values:
   return <div className="hpp-filters browse-filters">{filters.map(f=><fieldset key={f.id}><legend>{f.label}</legend>{f.options.map(o=>{const checked=(values[f.id]||[]).includes(o.id);return <label key={o.id} className={checked?"is-checked":undefined}><input type={f.multiple?"checkbox":"radio"} name={`filter-${f.id}`} checked={checked} onChange={e=>change({...values,[f.id]:f.multiple?e.target.checked?[...(values[f.id]||[]),o.id]:(values[f.id]||[]).filter(id=>id!==o.id):[o.id]})}/>{o.label}</label>;})}<button type="button" aria-pressed={!values[f.id]?.length} onClick={()=>change({...values,[f.id]:[]})}>不限</button></fieldset>)}</div>;
 }
 export function PluginCategory({open,manage,openContent}:{open:OpenMedia;manage:()=>void;openContent?:(kind:"live"|"articles"|"feed"|"recommendations",pluginId:string)=>void}) {
-  const {sources}=useHost(),available=sources.filter(p=>["catalog.getCategories","home.getSections","live.resolve","articles.list","feed.list"].some(m=>p.methods.includes(m))),[selected,setSelected]=useState("");
-  const current=available.find(p=>p.meta.id===selected)||available[0];
-  return <div className={"hpp-page hpp-category-page refined-page"+(isMobile?" refined-mobile":"")}><header className="shrink-0 px-4 pb-2" style={{paddingTop:"calc(var(--sat,0px) + 14px)"}}><h1 className="text-[24px] font-bold text-on leading-none">分类</h1></header><CategorySourceTabs plugins={available} selectedId={current?.meta.id} select={setSelected}/><div className="hpp-scroll"><div className="hpp-content">
-    {current && openContent && <nav className="hpp-content-entries" aria-label="其他内容">{([['recommendations','home.getSections','推荐分区'],['live','live.resolve','直播'],['articles','articles.list','图文'],['feed','feed.list','信息流']] as const).filter(([,method])=>current.methods.includes(method)).map(([kind,,label])=><button key={kind} aria-label={label+" · "+current.meta.name} onClick={()=>openContent(kind,current.meta.id)}><span className="category-entry-icon"><IGrid size={18}/></span><span><strong>{label}</strong><small>{current.meta.name}</small></span><IChevR size={16}/></button>)}</nav>}
-    {current?.methods.includes("catalog.getCategories")?<CategoryOverview key={current.meta.id+current.revision} plugin={current} open={open}/>:!current?<EmptySources manage={manage}/>:<p className="hpp-muted">选择上方内容入口开始浏览。</p>}
-  </div></div></div>;
+  const {sources, sourceTags}=useHost(),available=sources.filter(p=>["catalog.getCategories","home.getSections","live.resolve","articles.list","feed.list"].some(m=>p.methods.includes(m))),[selected,setSelected]=useState("");
+  const [tagId, setTagId] = useState("");
+  const [editingSource, setEditingSource] = useState<{ id: string; name: string } | null>(null);
+  const closeTagEditor = useCallback(() => setEditingSource(null), []);
+  const tag = sourceTags.find(item => item.id === tagId);
+  const untagged = tagId === "untagged";
+  const filtered = untagged
+    ? available.filter(p => !sourceTags.some(item => item.sourceIds.includes(p.meta.id)))
+    : tag ? available.filter(p => tag.sourceIds.includes(p.meta.id)) : available;
+  const current=filtered.find(p=>p.meta.id===selected)||filtered[0];
+  return <div className={"hpp-page hpp-category-page refined-page"+(isMobile?" refined-mobile":"")}><header className="shrink-0 px-4 pb-2" style={{paddingTop:"calc(var(--sat,0px) + 14px)"}}><h1 className="text-[24px] font-bold text-on leading-none">分类</h1></header>
+  <nav className="source-tag-category-filter" aria-label="按标签筛选片源">
+    <button type="button" aria-pressed={!tag && !untagged} onClick={() => setTagId("")}>全部</button>
+    {sourceTags.map(item => <button type="button" key={item.id} aria-pressed={tag?.id === item.id}
+      onClick={() => setTagId(item.id)}>{item.name}</button>)}
+    <button type="button" aria-pressed={untagged} onClick={() => setTagId("untagged")}>未分类</button>
+  </nav>
+  <CategorySourceTabs plugins={filtered} selectedId={current?.meta.id} select={setSelected}/><div className="hpp-scroll"><div className="hpp-content">
+    {current && <div className="source-tag-category-actions">
+      {openContent && <nav className="hpp-content-entries" aria-label="其他内容">{([['recommendations','home.getSections','推荐分区'],['live','live.resolve','直播'],['articles','articles.list','图文'],['feed','feed.list','信息流']] as const).filter(([,method])=>current.methods.includes(method)).map(([kind,,label])=><button key={kind} aria-label={label+" · "+current.meta.name} onClick={()=>openContent(kind,current.meta.id)}><span className="category-entry-icon"><IGrid size={18}/></span><span><strong>{label}</strong><small>{current.meta.name}</small></span><IChevR size={16}/></button>)}</nav>}
+      <button className="source-tag-category-edit" type="button" onClick={() => setEditingSource(current.meta)}>设置标签</button>
+    </div>}
+    {current?.methods.includes("catalog.getCategories")?<CategoryOverview key={current.meta.id+current.revision} plugin={current} open={open}/>:!current?((tag||untagged)?<p className="hpp-muted">{untagged?"没有未分类的可浏览片源。":"此标签下没有可浏览的片源。"}</p>:<EmptySources manage={manage}/>):<p className="hpp-muted">选择上方内容入口开始浏览。</p>}
+  </div></div>
+  {editingSource && <SourceTagAssignmentDialog source={editingSource} close={closeTagEditor} />}
+  </div>;
 }
 function CategorySourceTabs({plugins,selectedId,select}:{plugins:InstalledPlugin[];selectedId?:string;select:(id:string)=>void}) {
   const strip=useRef<HTMLElement>(null), [edges,setEdges]=useState({left:false,right:false});

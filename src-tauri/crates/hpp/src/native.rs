@@ -53,7 +53,7 @@ impl Native {
                 let label = string("charset")?;
                 let enc = encoding_rs::Encoding::for_label(label.as_bytes())
                     .ok_or_else(|| PluginError::invalid("未知字符集"))?;
-                json!(enc.decode(&b).0)
+                json!(enc.decode_with_bom_removal(&b).0)
             }
             "codec.base64Encode" => {
                 let b = bytes("data")?;
@@ -218,12 +218,12 @@ impl Native {
                         "search" => u.set_query(if val.is_empty() {
                             None
                         } else {
-                            Some(val.trim_start_matches('?'))
+                            Some(val.strip_prefix('?').unwrap_or(&val))
                         }),
                         "hash" => u.set_fragment(if val.is_empty() {
                             None
                         } else {
-                            Some(val.trim_start_matches('#'))
+                            Some(val.strip_prefix('#').unwrap_or(&val))
                         }),
                         "protocol" => {
                             u.set_scheme(val.trim_end_matches(':'))
@@ -259,7 +259,7 @@ impl Native {
                         _ => return Err(PluginError::invalid("URL 属性无效")),
                     }
                 }
-                json!({"href":u.as_str(),"origin":u.origin().ascii_serialization(),"protocol":format!("{}:",u.scheme()),"username":u.username(),"password":u.password().unwrap_or(""),"hostname":u.host_str().unwrap_or(""),"host":format!("{}{}",u.host_str().unwrap_or(""),u.port().map(|p|format!(":{p}")).unwrap_or_default()),"port":u.port().map(|p|p.to_string()).unwrap_or_default(),"pathname":u.path(),"search":u.query().map(|s|format!("?{s}")).unwrap_or_default(),"hash":u.fragment().map(|s|format!("#{s}")).unwrap_or_default()})
+                json!({"href":u.as_str(),"origin":u.origin().ascii_serialization(),"protocol":format!("{}:",u.scheme()),"username":u.username(),"password":u.password().unwrap_or(""),"hostname":u.host_str().unwrap_or(""),"host":format!("{}{}",u.host_str().unwrap_or(""),u.port().map(|p|format!(":{p}")).unwrap_or_default()),"port":u.port().map(|p|p.to_string()).unwrap_or_default(),"pathname":u.path(),"search":u.query().filter(|s|!s.is_empty()).map(|s|format!("?{s}")).unwrap_or_default(),"hash":u.fragment().filter(|s|!s.is_empty()).map(|s|format!("#{s}")).unwrap_or_default()})
             }
             "url.queryParse" => json!(url::form_urlencoded::parse(string("text")?.as_bytes())
                 .into_owned()
