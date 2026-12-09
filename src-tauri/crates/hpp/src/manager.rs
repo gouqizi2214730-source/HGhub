@@ -15,6 +15,7 @@ use std::{
     sync::{Arc, Mutex},
     time::Instant,
 };
+use futures_util::StreamExt;
 
 #[path = "distribution.rs"]
 mod distribution;
@@ -410,9 +411,11 @@ impl PluginManager {
             .values()
             .cloned()
             .collect::<Vec<_>>();
-        let mut out = vec![];
-        for p in all {
-            let mut p = p.lock().await;
+        // Cold start initializes every enabled plugin; cap concurrency so
+        // low-end devices do not spawn every JS worker and endpoints.list
+        // probe at once (one slow probe still must not serialize the rest).
+        let mut out = futures_util::stream::iter(all.into_iter().map(|plugin| async move {
+            let mut p = plugin.lock().await;
             if p.entry.enabled && p.worker.is_none() && p.error.is_none() {
                 if let Err(error) = self.initialize(&mut p, true).await {
                     p.error = Some(error);
@@ -424,8 +427,13 @@ impl PluginManager {
                 .join(&p.entry.meta.id)
                 .join("plugin.previous.json")
                 .exists();
-            out.push(info);
-        }
+            info
+        }))
+        .buffer_unordered(4)
+        .collect::<Vec<_>>()
+        .await;
+        // buffer_unordered finishes out of order; restore BTreeMap key order.
+        out.sort_by(|a, b| a.meta.id.cmp(&b.meta.id));
         out
     }
     pub async fn initialize_enabled(&self) {

@@ -22,7 +22,7 @@ const shuffle = <T,>(items: T[]) => {
 export const playbackSources = (sources: InstalledPlugin[]) => sources.filter(p => p.methods.includes("media.resolvePlayback") && ["feed.list", "home.getSections", "catalog.list"].some(m => p.methods.includes(m)));
 
 export default function ImmersiveHome(props: { open: OpenMedia; manage: () => void; settings: () => void; active?: boolean }) {
-  const { prefs, sources, ready } = useHost();
+  const { prefs, sources, ready, error, reload, reloading } = useHost();
   const [started, setStarted] = useState(false);
   const active = props.active !== false;
   const [visited, setVisited] = useState(active);
@@ -31,7 +31,7 @@ export default function ImmersiveHome(props: { open: OpenMedia; manage: () => vo
   const available = playbackSources(sources);
   const hasSelection = prefs.homeMode === "all" ? available.length > 0 : available.some(p => prefs.homeIds.includes(p.meta.id));
   if (!active && !visited) return null;
-  if (!prefs.homeAutoPlay && !started) return <div className="legacy-home bg-black flex flex-col items-center justify-center gap-4 text-white/60 text-xs"><Logo size={42}/>{!ready ? <p>正在加载…</p> : <>{hasSelection && <button className="rounded-full px-5 py-2 bg-white/10" onClick={() => setStarted(true)}>开始首页播放</button>}<button onClick={available.length ? props.settings : props.manage}>{available.length ? "选择片源" : "添加片源"}</button></>}</div>;
+  if (!prefs.homeAutoPlay && !started) return <div className="legacy-home bg-black flex flex-col items-center justify-center gap-4 text-white/60 text-xs"><Logo size={42}/>{!ready ? <p>正在加载…</p> : <>{error && <><p role="alert" className="max-w-[80vw] text-center">{error}</p><button className="rounded-full px-5 py-2 bg-white/10" disabled={reloading} onClick={() => void reload()}>{reloading ? "正在重试…" : "重试读取片源"}</button></>}{hasSelection && <button className="rounded-full px-5 py-2 bg-white/10" onClick={() => setStarted(true)}>开始首页播放</button>}<button onClick={available.length ? props.settings : props.manage}>{available.length ? "选择片源" : "添加片源"}</button></>}</div>;
   return <HomePlayback {...props}/>;
 }
 
@@ -39,7 +39,11 @@ function HomePlayback({ open, manage, settings, active = true }: { open: OpenMed
   const host = useHost(), request = usePluginRequests(), app = useStore();
   const available = playbackSources(host.sources);
   const chosen = host.prefs.homeMode === "all" ? available : host.prefs.homeIds.flatMap(id => available.find(p => p.meta.id === id) || []).slice(0, host.prefs.homeMode === "single" ? 1 : undefined);
-  const signature = chosen.map(p => p.meta.id + p.revision).join("|");
+  // Content identity for (re)loading: which sources at which version/endpoint.
+  const signature = chosen.map(p => `${p.meta.id}@${p.meta.version}:${p.endpoint?.id ?? ""}`).join("|");
+  // Worker revision is independent of version: same-version reinstall / re-init
+  // must drop stale pagination even when signature is unchanged.
+  const revisions = chosen.map(p => `${p.meta.id}:${p.revision}`).join("|");
   const [queue, setQueue] = useState<QueueItem[]>([]), [index, setIndex] = useState(0), [busy, setBusy] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({}), [round, setRound] = useState(0);
   const pages = useRef(new Map<string, SourcePage>()), generation = useRef(0), loading = useRef(false), ids = useRef(new Set<string>());
@@ -93,11 +97,14 @@ function HomePlayback({ open, manage, settings, active = true }: { open: OpenMed
     setMore(chosen.some(p => !pages.current.get(p.meta.id)?.done));
     loading.current = false; setBusy(false);
   };
+  // Reload when content identity changes, a worker re-inits (revision-only),
+  // retry round advances, or the first real list() lands (blocks cache autoplay).
   useEffect(() => {
+    if (!host.ready) return;
     generation.current++; request.cancelAll(); pages.current.clear(); ids.current.clear(); loading.current = false;
     setQueue([]); setIndex(0); setErrors({}); setMore(false); void load();
     return () => { generation.current++; request.cancelAll(); };
-  }, [signature, round]);
+  }, [signature, revisions, round, host.ready]);
   const next = () => { if (!active) return; if (index + 1 < queue.length) setIndex(index + 1); else if (more && !busy) void load(true); };
   const previous = () => { if (active) setIndex(Math.max(0, index - 1)); };
   const current = queue[index];
@@ -114,7 +121,7 @@ function HomePlayback({ open, manage, settings, active = true }: { open: OpenMed
   }, [active, after?.plugin.meta.id, after?.plugin.revision, after?.item.id]);
   return <div className="legacy-home">
     {current ? <PluginMediaDetail key={JSON.stringify([current.plugin.meta.id,current.plugin.revision,current.item.id])} active={active} plugin={current.plugin} mediaId={current.item.id} entryEpisodeId={current.item.entryEpisodeId} entryItem={current.item} manage={manage} onSwitch={(pluginId,mediaId,start)=>app.push({kind:"media",pluginId,mediaId,start})} presentation={{mode:"preview",title:current.item.title,queueIndex:index,total:queue.length,onNext:index+1<queue.length||more?next:undefined,onPrevious:index?previous:undefined,nextPreview:after?{title:after.item.title,poster:afterPoster}:undefined,previousPreview:before?{title:before.item.title,poster:beforePoster}:undefined}}/>
-      : <div className="absolute inset-0 bg-black flex flex-col items-center justify-center gap-4 text-white/60 text-xs"><Logo size={42}/><p>{busy?"正在加载…":available.length?"暂无可播放内容":"添加片源后开始观看"}</p>{!busy&&<button className="rounded-full px-5 py-2 bg-white/10" onClick={available.length?settings:manage}>{available.length?"选择片源":"添加片源"}</button>}</div>}
+      : <div className="absolute inset-0 bg-black flex flex-col items-center justify-center gap-4 text-white/60 text-xs"><Logo size={42}/><p>{!host.ready||busy?"正在加载…":host.error?"读取片源失败":available.length?"暂无可播放内容":"添加片源后开始观看"}</p>{host.ready&&!busy&&host.error&&<><p role="alert" className="max-w-[80vw] text-center">{host.error}</p><button className="rounded-full px-5 py-2 bg-white/10" disabled={host.reloading} onClick={()=>void host.reload()}>{host.reloading?"正在重试…":"重试读取片源"}</button></>}{host.ready&&!busy&&<button className="rounded-full px-5 py-2 bg-white/10" onClick={available.length?settings:manage}>{available.length?"选择片源":"添加片源"}</button>}</div>}
     {!!Object.keys(errors).length&&<details className="hpp-home-errors"><summary>{Object.keys(errors).length} 个片源暂不可用</summary>{Object.values(errors).map(e=><Notice key={e} error={e}/>)}<button onClick={()=>void load()}>重试片源</button></details>}
   </div>;
 }

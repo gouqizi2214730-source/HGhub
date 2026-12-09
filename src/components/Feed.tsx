@@ -50,7 +50,7 @@ export default function Feed({media, position, active=true, preparing=false, err
   useEffect(()=>setSubtitle(media?.playback.subtitles?.filter(t=>t.format==="vtt").findIndex(t=>t.default)??-1),[playKey]);
   const [time, setTime] = useState(0);
   const [duration, setDuration] = useState(0);
-  const [vsize, setVsize] = useState({ w: 0, h: 0 });
+  const [vsize, setVsize] = useState<{ key: string; w: number; h: number }>();
   const [buffered, setBuffered] = useState(0);
   const [playback, setPlayback] = useState<{ key: string; phase: 'loading' | 'playing' | 'paused' }>({ key: playKey, phase: 'loading' });
   const phase = preparing || playback.key !== playKey ? 'loading' : playback.phase;
@@ -117,8 +117,9 @@ export default function Feed({media, position, active=true, preparing=false, err
   const lockArmedRef = useRef(false);
   const [scrub, setScrub] = useState<{ pct: number; target: number } | null>(null);
   const scrubTarget = useRef<number | null>(null);
-  /* 竖屏下横屏视频适应模式 + 双指无级缩放/平移 */
-  const [portraitFit, setPortraitFit] = useState<"contain" | "cover">("contain");
+  /* 移动端画面适应模式与双指缩放 */
+  const [landscapeCoverKey, setLandscapeCoverKey] = useState<string>();
+  const [portraitCoverKey, setPortraitCoverKey] = useState<string>();
   const [zoom, setZoom] = useState({ scale: 1, x: 0, y: 0, gesturing: false });
   const swipe = useVerticalSwipe(!isDesktop && active && !controlsLocked && !panel && zoom.scale <= 1.05, preview ? onPrevious : onPreviousEpisode, preview ? onNext : onNextEpisode);
   const pinchRef = useRef<{
@@ -136,8 +137,9 @@ export default function Feed({media, position, active=true, preparing=false, err
   const effRate = holdSpeed || speedLock ? 2 : rate;
   /* 进度条显示百分比（拖动时用拖动值） */
   const barProgress = barPct ?? (duration ? time / duration : 0);
-  /* 是否为横屏视频（16:9 等宽大于高） */
-  const isLandscapeVideo = vsize.w > vsize.h && vsize.h > 0;
+  const hasVideoSize = vsize?.key === playKey && vsize.h > 0;
+  const isLandscapeVideo = hasVideoSize && vsize.w > vsize.h;
+  const isPortraitVideo = hasVideoSize && vsize.w < vsize.h;
 
   /* 借鉴 stclock1988/hghub-ios (PlayerView.swift keepPlayingThroughTransition)：
      iOS 在横竖屏几何旋转或全屏视图层级切换期间，系统底层 AVPlayer / WebKit 视频层可能被短暂挂起暂停。
@@ -531,11 +533,28 @@ export default function Feed({media, position, active=true, preparing=false, err
     } catch { toast("画中画开启失败", "info"); }
   };
 
-  const effectiveFit: "contain" | "cover" = isDesktop
-    ? "contain"
-    : isLandscapeVideo
-      ? (fs || vpLandscape ? "contain" : portraitFit)
-      : (vpLandscape ? "contain" : "cover");
+  const canFitPortrait = !isDesktop && !preview && isPortraitVideo;
+  const canFitLandscape = !isDesktop && !preview && isLandscapeVideo;
+  const canToggleFit = canFitPortrait || canFitLandscape;
+  let effectiveFit: "contain" | "cover" = "contain";
+  if (!isDesktop) {
+    if (canFitPortrait) {
+      effectiveFit = portraitCoverKey === playKey ? "cover" : "contain";
+    } else if (isLandscapeVideo) {
+      // 与竖屏一致：适应方式按 playKey 记忆，换视频/换线路即回默认。
+      effectiveFit = landscapeCoverKey === playKey ? "cover" : "contain";
+    } else if (!vpLandscape && (preview || hasVideoSize)) {
+      effectiveFit = "cover";
+    }
+  }
+  const fitLabel = effectiveFit === "contain" ? "放大铺满" : "完整适应";
+  const toggleVideoFit = () => {
+    if (canFitPortrait) setPortraitCoverKey(effectiveFit === "contain" ? playKey : undefined);
+    else setLandscapeCoverKey(effectiveFit === "contain" ? playKey : undefined);
+  };
+  const zoomed = zoom.scale > 1.05;
+  const resetZoom = () => setZoom({ scale: 1, x: 0, y: 0, gesturing: false });
+  const resetZoomLabel = `还原缩放 (${zoom.scale.toFixed(1)}x)`;
 
   return (
     <div className="hg-swipe-viewport absolute inset-0 overflow-hidden bg-black">
@@ -592,7 +611,7 @@ export default function Feed({media, position, active=true, preparing=false, err
                       onClick={() => { if (isDesktop) videoRef.current?.toggle(); }}
                       onTime={onTimeTick}
                       onDuration={onDurationTick}
-                      onSize={(w, h) => setVsize({ w, h })}
+                      onSize={(w, h) => setVsize({ key: playKey, w, h })}
                       onPlaying={() => { setPhase('playing'); setErr(""); onPlaying?.(); }}
                       onPause={() => { setPhase('paused'); onStopped?.(); }}
                       onWaiting={() => { setPhase('loading'); onWaiting?.(); }}
@@ -676,12 +695,13 @@ export default function Feed({media, position, active=true, preparing=false, err
                           <ICompress size={18} />
                         </button>
                       </div>
-                      {zoom.scale > 1.05 && (
+                      {(canToggleFit || zoomed) && (
                         <button
-                          onClick={() => setZoom({ scale: 1, x: 0, y: 0, gesturing: false })}
+                          type="button"
+                          onClick={zoomed ? resetZoom : toggleVideoFit}
                           className="hg-chip-strong absolute left-4 z-40 px-3 h-8 rounded-full backdrop-blur-md text-[11.5px] font-semibold flex items-center gap-1 pressable elev-1"
                           style={{ top: vpLandscape ? 14 : "calc(var(--sat, 0px) + 8px)" }}>
-                          还原缩放 ({zoom.scale.toFixed(1)}x)
+                          {zoomed ? resetZoomLabel : fitLabel}
                         </button>
                       )}
                       <div className="absolute inset-x-0 z-30 px-4" style={{ bottom: vpLandscape ? 46 : "calc(var(--sab, 0px) + 52px)", height: 26 }}>
@@ -747,44 +767,30 @@ export default function Feed({media, position, active=true, preparing=false, err
                   style={{ background: "linear-gradient(0deg, rgba(8,11,15,.86) 0, rgba(11,14,20,.18) 26%, transparent 48%)" }} />
               )}
 
-              {/* 竖屏下观看横屏视频：快捷「放大铺满 / 完整显示 / 全屏横屏」与双指缩放复位胶囊 */}
-              {isActive && !fs && !clean && !isDesktop && ((!preview && isLandscapeVideo) || zoom.scale > 1.05) && (
+              {/* 移动端画面适应与双指缩放复位 */}
+              {isActive && !fs && !clean && !isDesktop && (canToggleFit || zoomed) && (
                 <div
                   className="absolute left-1/2 -translate-x-1/2 z-20 flex items-center gap-2"
                   style={{ top: "64%" }}>
-                  {!preview && isLandscapeVideo && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (zoom.scale > 1.05) {
-                            setZoom({ scale: 1, x: 0, y: 0, gesturing: false });
-                            setPortraitFit("contain");
-                          } else {
-                            setPortraitFit((f) => (f === "contain" ? "cover" : "contain"));
-                          }
-                        }}
-                        className="hg-chip-strong backdrop-blur-md px-3 h-7 rounded-full text-[11.5px] font-semibold flex items-center gap-1.5 pressable elev-1">
-                        {zoom.scale > 1.05
-                          ? `还原缩放 (${zoom.scale.toFixed(1)}x)`
-                          : portraitFit === "contain"
-                            ? "放大铺满"
-                            : "完整适应"}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={enterFs}
-                        className="hg-chip-strong backdrop-blur-md px-3 h-7 rounded-full text-[11.5px] font-semibold flex items-center gap-1 pressable elev-1">
-                        <IExpand size={12} />横屏全屏
-                      </button>
-                    </>
-                  )}
-                  {(!isLandscapeVideo || preview) && zoom.scale > 1.05 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (zoomed) {
+                        resetZoom();
+                        if (canFitLandscape) setLandscapeCoverKey(undefined);
+                      } else {
+                        toggleVideoFit();
+                      }
+                    }}
+                    className="hg-chip-strong backdrop-blur-md px-3 h-7 rounded-full text-[11.5px] font-semibold flex items-center gap-1.5 pressable elev-1">
+                    {zoomed ? resetZoomLabel : fitLabel}
+                  </button>
+                  {canFitLandscape && !vpLandscape && (
                     <button
                       type="button"
-                      onClick={() => setZoom({ scale: 1, x: 0, y: 0, gesturing: false })}
+                      onClick={enterFs}
                       className="hg-chip-strong backdrop-blur-md px-3 h-7 rounded-full text-[11.5px] font-semibold flex items-center gap-1 pressable elev-1">
-                      还原缩放 ({zoom.scale.toFixed(1)}x)
+                      <IExpand size={12} />横屏全屏
                     </button>
                   )}
                 </div>
