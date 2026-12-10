@@ -1,3 +1,4 @@
+import { WatchBadge, useObserveWatchCounts, useWorkWatchStatus } from "./WatchBadge";
 import { useEffect, useRef, useState } from "react";
 import { IHeartF, IPlayF } from "../icons";
 import { useAssetUrls } from "./MediaCards";
@@ -23,8 +24,11 @@ function PosterCover({ url, title }: { url?: string; title: string }) {
 // Reuses the historical WaterfallCard presentation; each plugin prepares its own protected images in a batch.
 function SourcePosters({ pluginId, posters, name, open }: { pluginId: string; posters: Poster[]; name: string; open: (group: SearchHit[]) => void }) {
   const urls = useAssetUrls(pluginId, posters.flatMap(p => p.hit.item.cover ? [p.hit.item.cover] : []));
+  const watchStatus = useWorkWatchStatus();
   let imageIndex = 0;
   return <>{posters.map(({ hit: { item: v }, group, index }) => {
+    const states = group.map(({pluginId, item}) => watchStatus(pluginId, item));
+    const status = states.includes("completed") ? "completed" : states.find(Boolean);
     const cover = v.cover ? urls[imageIndex++] : undefined;
     const badge = v.badge || (v.status === "finished" ? "已完结" : v.episodeCount ? `更新至${v.episodeCount}集` : "");
     const plays = v.stats?.plays ?? v.stats?.hot;
@@ -33,6 +37,7 @@ function SourcePosters({ pluginId, posters, name, open }: { pluginId: string; po
       className="legacy-search-poster relative w-full overflow-hidden text-left bg-s1 elev-1 pressable block rounded-(--r-sm)">
       <div className="relative aspect-[3/4] overflow-hidden bg-s2 rounded-(--r-sm)">
       <PosterCover key={cover} url={cover} title={v.title}/>
+      <WatchBadge status={status}/>
 
       {badge && <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded-md text-[9px] font-bold brand-grad elev-1">{badge}</span>}
       {plays !== undefined && <span className="absolute top-1.5 right-1.5 flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-black/45 backdrop-blur-sm text-[9px] font-semibold text-white/90"><IPlayF size={9}/>{count(plays)}</span>}
@@ -51,6 +56,7 @@ function SourcePosters({ pluginId, posters, name, open }: { pluginId: string; po
 }
 
 export default function SearchPosters({ groups, names, open, viewMode = "grid" }: { viewMode?: "grid" | "detail"; groups: SearchHit[][]; names: Record<string, string>; open: (group: SearchHit[]) => void }) {
+  useObserveWatchCounts(groups.flat());
   const batches = new Map<string, Poster[]>();
   groups.forEach((group, index) => {
     const hit = group.find(h => h.item.cover) || group[0];

@@ -188,6 +188,44 @@ async fn url_search_and_hash_follow_whatwg() {
 }
 
 #[tokio::test]
+async fn url_host_setter_keeps_port_when_value_has_none() {
+    let dir = tempfile::tempdir().unwrap();
+    let manager = PluginManager::open(dir.path().into()).unwrap();
+    let source = r#"
+      export const meta={id:'fixture.urlhost',name:'URL host contract',version:'1.0.0',protocol:1};
+      export default ()=>({
+        media:{getDetail(){},resolvePlayback(){}},
+        search:{async search(){
+          const kept=new URL('http://a.com:8080/p'); kept.host='b.com';
+          const replaced=new URL('http://a.com:8080/p'); replaced.host='b.com:90';
+          const defaulted=new URL('http://a.com:8080/p'); defaulted.host='b.com:80';
+          return {items:[{id:'x',title:JSON.stringify([kept.href,replaced.href,defaulted.href])}]};
+        }}
+      });"#;
+    assert_eq!(
+        manager
+            .import_code(source.into(), None, false)
+            .await
+            .unwrap()
+            .status,
+        "ready"
+    );
+    let value = manager
+        .call(
+            "fixture.urlhost",
+            "search.search",
+            json!({"query":"url"}),
+            "url".into(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        value["items"][0]["title"],
+        r#"["http://b.com:8080/p","http://b.com:90/p","http://b.com/p"]"#
+    );
+}
+
+#[tokio::test]
 async fn decode_text_does_not_bom_sniff_other_encodings() {
     let dir = tempfile::tempdir().unwrap();
     let manager = PluginManager::open(dir.path().into()).unwrap();
@@ -223,5 +261,45 @@ async fn decode_text_does_not_bom_sniff_other_encodings() {
     assert_eq!(
         value["items"][0]["title"],
         json!(["锘康", "锘康", "\u{FFFD}\u{FFFD}a\u{0000}", "hi"]).to_string()
+    );
+}
+
+#[tokio::test]
+async fn url_port_setter_follows_whatwg() {
+    let dir = tempfile::tempdir().unwrap();
+    let manager = PluginManager::open(dir.path().into()).unwrap();
+    let source = r#"
+      export const meta={id:'fixture.urlport',name:'URL port contract',version:'1.0.0',protocol:1};
+      export default ()=>({
+        media:{getDetail(){},resolvePlayback(){}},
+        search:{async search(){
+          const out=[];
+          for(const value of ['8080abc','8080/x','abc','65536','','443']){
+            const u=new URL('https://example.com:81/p');
+            u.port=value; out.push(u.href);
+          }
+          return {items:[{id:'x',title:JSON.stringify(out)}]};
+        }}
+      });"#;
+    assert_eq!(
+        manager
+            .import_code(source.into(), None, false)
+            .await
+            .unwrap()
+            .status,
+        "ready"
+    );
+    let value = manager
+        .call(
+            "fixture.urlport",
+            "search.search",
+            json!({"query":"url"}),
+            "url".into(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        value["items"][0]["title"],
+        r#"["https://example.com:8080/p","https://example.com:8080/p","https://example.com:81/p","https://example.com:81/p","https://example.com/p","https://example.com/p"]"#
     );
 }

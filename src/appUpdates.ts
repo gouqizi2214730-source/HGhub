@@ -48,8 +48,13 @@ export async function checkAppUpdate(currentVersion: string, signal: AbortSignal
     throw new Error("无法连接 GitHub，请检查网络后重试");
   }
   if (response.status === 404) return null;
-  if (response.status === 429 || response.status === 403 && response.headers.get("x-ratelimit-remaining") === "0") {
-    throw new Error("GitHub 请求次数已达上限，请稍后重试");
+  if (response.status === 429 || (response.status === 403 &&
+      (response.headers.get("x-ratelimit-remaining") === "0" || response.headers.has("retry-after")))) {
+    // 带 retry-after 时把等待时间说出来，比「请稍后重试」更好判断。
+    const wait = Number(response.headers.get("retry-after") ?? "");
+    throw new Error(Number.isFinite(wait) && wait > 0
+      ? `GitHub 请求次数已达上限，请约 ${Math.ceil(wait)} 秒后再试`
+      : "GitHub 请求次数已达上限，请稍后重试");
   }
   if (!response.ok) throw new Error(`检查更新失败（HTTP ${response.status}），请稍后重试`);
   let data;

@@ -40,7 +40,8 @@ respond({}, 404);
 assert.equal(await checkAppUpdate('0.0.1', controller.signal), null);
 for (const [body, status, headers, pattern] of [
   [{}, 403, { 'x-ratelimit-remaining': '0' }, /次数已达上限/], [{}, 429, {}, /次数已达上限/],
-  [{}, 403, {}, /HTTP 403/], [{}, 500, {}, /HTTP 500/],
+  [{}, 403, { 'x-ratelimit-remaining': '42', 'retry-after': '60' }, /次数已达上限/],
+  [{}, 403, {}, /HTTP 403/], [{}, 503, { 'retry-after': '60' }, /HTTP 503/], [{}, 500, {}, /HTTP 500/],
   [{ ...release(), prerelease: true }, 200, {}, /发布信息无效/],
   [{ ...release(), draft: true }, 200, {}, /发布信息无效/],
   [{ ...release(), html_url: 'https://example.com/update' }, 200, {}, /发布链接无效/],
