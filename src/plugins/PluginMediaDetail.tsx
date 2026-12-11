@@ -10,7 +10,7 @@ import { usePluginRequests } from "./usePluginRequests";
 import PluginPlayer from "./PluginPlayer";
 import type { FeedPresentation } from "../components/Feed";
 import { useAssetUrls } from "./MediaCards";
-import type { Episode, MediaDetail, MediaItem, Page } from "./protocol";
+import type { Episode, MediaDetail, MediaItem, Page, Playlist } from "./protocol";
 import { Notice } from "./BrowsePages";
 import CommentsPanel from "./CommentsPanel";
 import MediaInteractions from "./MediaInteractions";
@@ -32,10 +32,15 @@ export function alignedEpisode(previous: Episode, episodes: Episode[]) {
   const matches = episodes.filter(e => e.episodeNumber === previous.episodeNumber && e.season === previous.season);
   return matches.length === 1 ? matches[0] : undefined;
 }
-/** The home feed saves an entry episode without a playlist; it is then located by its ID. */
+/** An unknown saved list can be remapped only when the episode identifies one destination. */
 function resumeList(detail: MediaDetail, resume: LocalProgress) {
-  return detail.playlists.find(p => p.id === resume.playlistId)
-    ?? (resume.playlistId ? undefined : detail.playlists.find(p => p.episodes.some(e => e.id === resume.episodeId)));
+  const hasEpisode = (p: Playlist) => p.episodes.some(e => e.id === resume.episodeId);
+  if (!resume.playlistId) return detail.playlists.find(hasEpisode);
+  const saved = detail.playlists.find(p => p.id === resume.playlistId);
+  if (saved) return saved;
+  // A different list with an unread page could still contain the same episode ID.
+  const candidates = detail.playlists.filter(p => hasEpisode(p) || p.next);
+  return candidates.length === 1 && hasEpisode(candidates[0]) ? candidates[0] : undefined;
 }
 export default function PluginMediaDetail({ plugin, mediaId, onBack, manage, active = true, start, onSwitch, presentation = {}, entryEpisodeId, entryItem }: {
   plugin: InstalledPlugin; mediaId: string; onBack?: () => void; manage: () => void; active?: boolean; presentation?: FeedPresentation; entryEpisodeId?: string; entryItem?: MediaItem;
@@ -141,12 +146,18 @@ export default function PluginMediaDetail({ plugin, mediaId, onBack, manage, act
     saveQueue.current = write.catch(() => {});
     await write;
   };
-  // A list has no record of an episode first played as a direct entry; that record still says where it stopped.
+  // Prefer the destination's own position; otherwise resume the latest applicable record.
   const savedProgress = async (listId: string | undefined, episodeId: string) => {
     const params = { pluginId: plugin.meta.id, mediaId, episodeId };
     const exact = await request<LocalProgress | null>('library.progress.get', { ...params, playlistId: listId });
     if (exact || !listId) return exact;
-    return request<LocalProgress | null>('library.progress.get', params);
+    const direct = await request<LocalProgress | null>('library.progress.get', params);
+    const last = entry?.lastProgress;
+    if (detail && last?.playlistId && last.playlistId !== listId && last.episodeId === episodeId
+      && (!direct || last.at >= direct.at) && resumeList(detail, last)?.id === listId) {
+      return last;
+    }
+    return direct;
   };
   const saveRef = useRef(save); saveRef.current = save;
   useEffect(() => { if (detail) storeMetadata(plugin, 'media.getDetail', { id: mediaId }, detail); }, [detail]);

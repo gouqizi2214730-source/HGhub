@@ -9,7 +9,7 @@ import PluginDistribution from "../plugins/PluginDistribution";
 import { useHost } from "../plugins/HostContext";
 import { isMobile } from "../environment";
 import { registerBackHandler } from "../back";
-import { movedBefore } from "../plugins/HomeArrangement";
+import { moveItemByDirection, reorderItem } from "../plugins/pluginOrder";
 const statuses: Record<InstalledPlugin["status"], string> = { ready: "已就绪", unloaded: "待加载", failed: "运行失败", incompatible: "不兼容", disabled: "已停用" };
 function ErrorMessage({ error }: { error: string }) { return error ? <div className="hpp-error" role="alert">{error}</div> : null; }
 export default function Plugins({onBack,focusId}: {onBack:()=>void;focusId?:string}) {
@@ -46,14 +46,14 @@ function PluginManagement({ plugins, reload, focusId = "", onBack }: { plugins: 
       const ai=prefs.order.indexOf(a), bi=prefs.order.indexOf(b);
       return (ai<0?Number.MAX_SAFE_INTEGER:ai)-(bi<0?Number.MAX_SAFE_INTEGER:bi);
     });
-  const commitOrder = (kind: "source" | "resolver", from: string, target: string, after: boolean) => {
-    const ids=orderIds(kind);
-    let reordered=movedBefore(ids,from,target);
-    if(after&&from!==target){reordered=reordered.filter(id=>id!==from);reordered.splice(reordered.indexOf(target)+1,0,from);}
+  const saveOrder = (kind: "source" | "resolver", reordered: string[]) => {
     const sourceIds=kind==="source"?reordered:orderIds("source");
     const resolverIds=kind==="resolver"?reordered:orderIds("resolver");
     const installedIds=new Set(installedPlugins.map(p=>p.meta.id));
     setPrefs({order:[...sourceIds,...resolverIds,...prefs.order.filter(id=>!installedIds.has(id))]});
+  };
+  const commitOrder = (kind: "source" | "resolver", from: string, target: string, after: boolean) => {
+    saveOrder(kind, reorderItem(orderIds(kind), from, target, after));
   };
   const clearDrag = () => {
     const current=drag.current;
@@ -98,8 +98,8 @@ function PluginManagement({ plugins, reload, focusId = "", onBack }: { plugins: 
     clearDrag();
   };
   const keyMove = (id: string, kind: "source" | "resolver", direction: -1 | 1) => {
-    const ids=orderIds(kind), index=ids.indexOf(id), target=ids[index+direction];
-    if(target)commitOrder(kind,id,target,direction<0);
+    const ids=orderIds(kind), reordered=moveItemByDirection(ids,id,direction);
+    if(reordered!==ids)saveOrder(kind,reordered);
   };
   return <><header className="hpp-header"><button aria-label="返回" onClick={()=>isMobile&&selectedPlugin&&tab==="installed"?setOptions(null):onBack()}><IBack size={20}/></button><div><h1>{isMobile&&selectedPlugin&&tab==="installed"?selectedPlugin.meta.name:"插件中心"}</h1>{!isMobile&&<p>管理内容来源、解析器、站点线路与 HPP 协议声明的插件界面</p>}</div>{isMobile&&<button className="plugin-mobile-import" aria-label="导入插件" onClick={()=>setTab("import")}><IPlus size={22}/></button>}</header><nav className="hpp-provider-tabs" aria-label="插件中心分栏" hidden={isMobile&&!!selectedPlugin&&tab==="installed"}>
     <div className="plugin-management-segments">
