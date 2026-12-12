@@ -684,8 +684,25 @@ export default function Feed({media, position, active=true, preparing=false, err
                   {/* 移动端：沉浸全屏控制栏（清屏 clean 模式下隐藏，单击屏幕可呼出/隐藏） */}
                   {!isDesktop && fs && !clean && !controlsLocked && (
                     <>
-                      <div className="absolute right-4 z-40 flex items-center gap-2"
-                        style={{ top: vpLandscape ? 14 : "calc(var(--sat, 0px) + 8px)" }}>
+                      <div className="absolute z-40 flex items-center gap-2"
+                        style={{
+                          top: vpLandscape ? 14 : "calc(var(--sat, 0px) + 8px)",
+                          left: vpLandscape ? "max(16px, env(safe-area-inset-left, 0px))" : 16,
+                        }}>
+                        {(canToggleFit || zoomed) && (
+                          <button
+                            type="button"
+                            onClick={zoomed ? resetZoom : toggleVideoFit}
+                            className="hg-chip-strong px-3 h-9 rounded-full backdrop-blur-md text-[11.5px] font-semibold flex items-center gap-1 pressable elev-1">
+                            {zoomed ? resetZoomLabel : fitLabel}
+                          </button>
+                        )}
+                      </div>
+                      <div className="absolute z-40 flex items-center gap-2"
+                        style={{
+                          top: vpLandscape ? 14 : "calc(var(--sat, 0px) + 8px)",
+                          right: vpLandscape ? "max(16px, env(safe-area-inset-right, 0px))" : 16,
+                        }}>
                         <button onClick={lockControls} aria-label="锁定播放控制" title="锁定播放控制" aria-pressed={false}
                           className="hg-chip-strong w-9 h-9 rounded-full backdrop-blur-md flex items-center justify-center pressable elev-1">
                           <ILockF size={17} />
@@ -697,15 +714,6 @@ export default function Feed({media, position, active=true, preparing=false, err
                           <ICompress size={18} />
                         </button>
                       </div>
-                      {(canToggleFit || zoomed) && (
-                        <button
-                          type="button"
-                          onClick={zoomed ? resetZoom : toggleVideoFit}
-                          className="hg-chip-strong absolute left-4 z-40 px-3 h-8 rounded-full backdrop-blur-md text-[11.5px] font-semibold flex items-center gap-1 pressable elev-1"
-                          style={{ top: vpLandscape ? 14 : "calc(var(--sat, 0px) + 8px)" }}>
-                          {zoomed ? resetZoomLabel : fitLabel}
-                        </button>
-                      )}
                       <div className="absolute inset-x-0 z-30 px-4" style={{ bottom: vpLandscape ? 46 : "calc(var(--sab, 0px) + 52px)", height: 26 }}>
                         <div className="relative h-full" style={{ touchAction: "none" }}
                           onPointerDown={onBarDown} onPointerMove={onBarMove} onPointerUp={onBarUp} onPointerCancel={onBarUp}>
